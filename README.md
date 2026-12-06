@@ -246,18 +246,20 @@ closer). Compare within one store or server, not across.
 ## Libraries from the command line
 
 A library is a folder of files kept on a Cortex server. Experimental: the server has to have libraries
-turned on, and syncing changes back is not built yet.
+turned on. `cortex sync` needs `pip install "cortexlayer[sync]"`.
 
 ```bash
 cortex login                          # asks for your API key
 cortex library list
 cortex library clone research ./research
 cortex status ./research              # cursor, pending uploads, conflicts
+cortex sync ./research                # keep it in step (--ensure: in the background, --once: and exit)
 ```
 
 For a hive mind's library add `--project <hive mind id>`, or clone by library id. The key is saved in
 `~/.config/cortex/config.json` (`%APPDATA%\\cortex` on Windows); `CORTEX_API_KEY` and
-`CORTEX_BASE_URL` override it. `.cortexignore` is not read yet.
+`CORTEX_BASE_URL` override it. `.cortexignore` uses gitignore syntax. Edits that clash are merged by the server or kept as
+`Name (conflict, <computer>, <date>)`.
 
 ## Errors
 

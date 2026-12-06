@@ -12,6 +12,7 @@ import re
 import shutil
 import sqlite3
 import tempfile
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -123,14 +124,44 @@ def find_root(start: Path) -> Path:
     raise CortexError(f"{start} is not inside a cloned library")
 
 
-def _local_files(root: Path):
+# Editor and operating system droppings; .cortexignore can re-include with "!".
+DEFAULT_IGNORES = ("*.swp", "*.swx", "*~", ".#*", ".DS_Store", "Thumbs.db", "desktop.ini")
+
+
+def ignore_rules(root: Path) -> Callable[[str], bool]:
+    """Says whether a relative path is left out of syncing."""
+    try:
+        own = (root / ".cortexignore").read_text(encoding="utf-8-sig").splitlines()
+    except FileNotFoundError:
+        own = []
+    try:
+        import pathspec
+    except ImportError as e:
+        if own:  # guessing could upload files that were meant to stay on this machine
+            raise CortexError('reading .cortexignore needs: pip install "cortexlayer[sync]"') from e
+        return lambda path: any(fnmatch(path.rsplit("/", 1)[-1], p) for p in DEFAULT_IGNORES)
+    spec = pathspec.GitIgnoreSpec.from_lines([*DEFAULT_IGNORES, *own])
+
+    def ignored(path: str) -> bool:
+        return any(p.casefold() in SKIPPED_FOLDERS for p in path.split("/")) or spec.match_file(path)
+
+    return ignored
+
+
+def _unreadable(error: OSError) -> None:
+    # A folder that cannot be listed must not look like its files were deleted.
+    raise CortexError(f"cannot read {error.filename}: {error.strerror}")
+
+
+def local_files(root: Path, ignored: Callable[[str], bool]):
     """``(relative path with /, absolute path)`` of everything that would sync."""
-    for folder, folders, names in os.walk(root):
+    for folder, folders, names in os.walk(root, onerror=_unreadable):
         folders[:] = [d for d in folders if d.casefold() not in SKIPPED_FOLDERS]
         for name in names:
             path = Path(folder) / name
-            if not path.is_symlink() and path.is_file():
-                yield path.relative_to(root).as_posix(), path
+            relative = path.relative_to(root).as_posix()
+            if not ignored(relative) and not path.is_symlink() and path.is_file():
+                yield relative, path
 
 
 def status(start: Path) -> dict:
@@ -144,7 +175,9 @@ def status(start: Path) -> dict:
         db.close()
 
     new, modified, conflicts = [], [], []
-    for relative, path in _local_files(root):
+    ignored = ignore_rules(root)
+    known = {path: row for path, row in known.items() if not ignored(path)}
+    for relative, path in local_files(root, ignored):
         if _CONFLICT.search(relative):
             conflicts.append(relative)
         if relative not in known:

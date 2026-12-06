@@ -32,7 +32,9 @@ Issues = "https://github.com/Cortex-Layer/cortexlayer-python/issues"
 [project.optional-dependencies]
 # The embedded engine (`Memory`): Chroma vector store + spaCy entity extraction.
 local = ["chromadb>=1.0", "spacy>=3.7"]
-dev = ["cortexlayer[local]", "pytest>=8.0", "build>=1.2"]
+# `cortex sync`: file watching and .cortexignore.
+sync = ["watchdog>=4", "pathspec>=0.12"]
+dev = ["cortexlayer[local,sync]", "pytest>=8.0", "build>=1.2"]
 
 [tool.setuptools.dynamic]
 version = { attr = "cortexlayer._version.__version__" }
