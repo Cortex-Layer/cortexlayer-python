@@ -20,6 +20,9 @@ classifiers = [
     "Typing :: Typed",
 ]
 
+[project.scripts]
+cortex = "cortexlayer._cli.main:main"
+
 [project.urls]
 Homepage = "https://www.cortexlayer.net"
 Documentation = "https://docs.cortexlayer.net"

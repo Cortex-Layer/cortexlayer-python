@@ -243,6 +243,22 @@ Plain frozen dataclasses (no pydantic). Unknown fields from a newer server are i
 distance (lower is closer); on `facts` it is the fused semantic + keyword + entity score (higher is
 closer). Compare within one store or server, not across.
 
+## Libraries from the command line
+
+A library is a folder of files kept on a Cortex server. Experimental: the server has to have libraries
+turned on, and syncing changes back is not built yet.
+
+```bash
+cortex login                          # asks for your API key
+cortex library list
+cortex library clone research ./research
+cortex status ./research              # cursor, pending uploads, conflicts
+```
+
+For a hive mind's library add `--project <hive mind id>`, or clone by library id. The key is saved in
+`~/.config/cortex/config.json` (`%APPDATA%\\cortex` on Windows); `CORTEX_API_KEY` and
+`CORTEX_BASE_URL` override it. `.cortexignore` is not read yet.
+
 ## Errors
 
 Every failure is a `CortexError`:
