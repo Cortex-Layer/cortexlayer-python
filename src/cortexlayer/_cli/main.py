@@ -5,13 +5,15 @@ from __future__ import annotations
 import argparse
 import getpass
 import os
+import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import List, Optional
 
 from ..client import BASE_URL_ENV, DEFAULT_BASE_URL
 from ..errors import CortexError
-from . import config, library
+from . import config, library, sync
 from .api import LibraryApi
 
 
@@ -76,6 +78,56 @@ def _status(args: argparse.Namespace) -> None:
         print(f"  {path}")
 
 
+def _log(message: str) -> None:
+    print(time.strftime("%Y-%m-%d %H:%M:%S"), message, file=sys.stderr, flush=True)
+
+
+def _sync(args: argparse.Namespace) -> None:
+    root = library.find_root(Path(args.directory).expanduser())
+    # Only ever the server this folder was cloned from.
+    url, key = config.load(library.status(root)["server"])
+
+    def make_api() -> LibraryApi:
+        return LibraryApi(url, key, notify=_log)
+
+    if not (args.ensure or args.once):
+        sync.run(root, make_api, _log)
+        return
+    lock = sync.Lock(root)
+    if not lock.acquire():
+        if args.ensure:
+            return  # already running
+        raise CortexError(f"{root} is already being synced")
+    if args.ensure:
+        lock.release()
+        _start_in_background(root)
+        return
+    try:
+        syncer = sync.Syncer(root, make_api(), _log)
+        try:
+            syncer.round()
+            syncer.round()  # settle merges and conflicted copies from the first
+        finally:
+            syncer.close()
+    finally:
+        lock.release()
+
+
+def _start_in_background(root: Path) -> None:
+    log = root / library.STATE_DIR / "sync.log"
+    if log.exists() and log.stat().st_size > 1_000_000:
+        log.unlink()
+    options: dict = {}
+    if os.name == "nt":
+        options["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        options["start_new_session"] = True
+    with open(log, "ab") as out:
+        subprocess.Popen([sys.executable, "-m", "cortexlayer._cli.main", "sync", str(root)],
+                         stdin=subprocess.DEVNULL, stdout=out, stderr=out, **options)
+    _say(f"sync started in the background (log: {log})")
+
+
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(prog="cortex", description="Cortex libraries from the command line.")
     commands = root.add_subparsers(dest="command", required=True)
@@ -95,6 +147,13 @@ def parser() -> argparse.ArgumentParser:
     for sub in (listing, clone):
         sub.add_argument("--project", help="hive mind id (default: your private libraries)")
         sub.add_argument("--url", help="server address")
+
+    syncing = commands.add_parser("sync", help="keep a cloned library in step with the server")
+    syncing.add_argument("directory", nargs="?", default=".")
+    mode = syncing.add_mutually_exclusive_group()
+    mode.add_argument("--ensure", action="store_true", help="start in the background unless already running")
+    mode.add_argument("--once", action="store_true", help="sync now and exit")
+    syncing.set_defaults(run=_sync)
 
     state = commands.add_parser("status", help="what changed in a cloned library")
     state.add_argument("directory", nargs="?", default=".")
