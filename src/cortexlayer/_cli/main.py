@@ -54,6 +54,52 @@ def _clone(args: argparse.Namespace) -> None:
     print(f"Cloned {found['name']!r} into {target} ({count} files)")
 
 
+def _hive_mind(api: LibraryApi, wanted: Optional[str]) -> Optional[str]:
+    """A hive mind's id, from its id or its name (as `cortex library create --hive-mind`)."""
+    if not wanted:
+        return None
+    hives = api.orgs()
+    matches = [h for h in hives if h["org_id"] == wanted] or [
+        h for h in hives if h["name"].casefold() == wanted.casefold()]
+    if len(matches) > 1:
+        ids = ", ".join(h["org_id"] for h in matches)
+        raise CortexError(f"more than one hive mind is named {wanted!r}; use an id: {ids}")
+    if not matches:
+        names = ", ".join(sorted(h["name"] for h in hives)) or "none"
+        raise CortexError(f"you are not in a hive mind named {wanted!r} (found: {names})")
+    return matches[0]["org_id"]
+
+
+def _free_folder(name: str) -> Path:
+    """The default --clone folder: the library's name, numbered when that is taken here."""
+    base = desktop.folder_name(name)
+    for candidate in [base] + [f"{base} {n}" for n in range(2, 1000)]:
+        target = Path(candidate)
+        if not target.exists() or (target.is_dir() and not any(target.iterdir())):
+            return target
+    raise CortexError(f"no free folder name for {name!r} here")
+
+
+def _create(args: argparse.Namespace) -> None:
+    url, key = config.load(args.url)
+    # An explicit folder is checked first, so a library is never made that then cannot be cloned.
+    target = Path(args.clone).expanduser() if args.clone else None
+    if target is not None and target.exists() and (not target.is_dir() or any(target.iterdir())):
+        raise CortexError(f"{target} already exists and is not an empty folder")
+    api = LibraryApi(url, key, notify=_say)
+    try:
+        project_id = _hive_mind(api, args.hive_mind)
+        made = api.create_library(args.name, project_id)
+        print(made["id"])
+        if args.clone is None:
+            return
+        target = target or _free_folder(made["name"])
+        _, count = library.clone(api, made["id"], target, project_id)
+        _say(f"Cloned {made['name']!r} into {target} ({count} files)")
+    finally:
+        api.close()
+
+
 def _library_list(args: argparse.Namespace) -> None:
     url, key = config.load(args.url)
     api = LibraryApi(url, key, notify=_say)
@@ -156,6 +202,14 @@ def parser() -> argparse.ArgumentParser:
     for sub in (listing, clone):
         sub.add_argument("--project", help="hive mind id (default: your private libraries)")
         sub.add_argument("--url", help="server address")
+    create = libraries.add_parser("create", help="make a new library and print its id")
+    create.add_argument("name", help="any name; it need not be unique")
+    create.add_argument("--hive-mind", "--project", dest="hive_mind",
+                        help="hive mind id or name (default: a private library)")
+    create.add_argument("--clone", nargs="?", const="", metavar="PATH",
+                        help="also clone it, into PATH or a new folder named after it")
+    create.add_argument("--url", help="server address")
+    create.set_defaults(run=_create)
 
     syncing = commands.add_parser("sync", help="keep a cloned library in step with the server")
     syncing.add_argument("directory", nargs="?", default=".")

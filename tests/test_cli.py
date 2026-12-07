@@ -1,6 +1,7 @@
 """The ``cortex`` command: login, library clone, status."""
 
 import hashlib
+import json
 import os
 
 import httpx
@@ -12,6 +13,7 @@ from cortexlayer._cli.main import main
 from cortexlayer.errors import CortexError
 
 LIB = "a" * 32
+HIVE = "c" * 32
 TEXT, BLOB = "# Streaks\r\nré\n", b"\x89PNG\x00"
 
 
@@ -25,6 +27,8 @@ class Server:
         self.files = [_file(1, "games/Streaks.md", "text", TEXT.encode()),
                       _file(2, "icons/a.png", "blob", BLOB)]
         self.limited = 0
+        self.libraries = [{"id": LIB, "name": "Research", "project_id": None}]
+        self.orgs = [{"org_id": HIVE, "name": "CR Applications"}]
 
     def __call__(self, request):
         path = request.url.path
@@ -33,10 +37,22 @@ class Server:
         if self.limited:
             self.limited -= 1
             return httpx.Response(429, json={"error": "rate_limited"}, headers={"retry-after": "3"})
+        if path == "/v1/libraries" and request.method == "POST":
+            body = json.loads(request.content)
+            if not body["name"].strip():
+                return httpx.Response(400, json={"error": "name must be 1 to 100 characters"})
+            made = {"id": f"{len(self.libraries):032x}", "name": body["name"], "project_id": body["project_id"]}
+            self.libraries.append(made)
+            return httpx.Response(201, json=made)
         if path == "/v1/libraries":
-            return httpx.Response(200, json={"libraries": [{"id": LIB, "name": "Research"}]})
+            wanted = request.url.params.get("project_id")
+            return httpx.Response(200, json={"libraries": [x for x in self.libraries if x["project_id"] == wanted]})
+        if path == "/v1/orgs":
+            return httpx.Response(200, json={"orgs": self.orgs})
         if path == f"/v1/libraries/{LIB}/files":
             return httpx.Response(200, json={"files": self.files, "cursor": 7})
+        if any(path == f"/v1/libraries/{x['id']}/files" for x in self.libraries):
+            return httpx.Response(200, json={"files": [], "cursor": 0})
         if path == f"/v1/files/{'1' * 32}":
             return httpx.Response(200, json={"content": TEXT})
         if path.startswith(f"/v1/libraries/{LIB}/blobs/"):
@@ -130,3 +146,70 @@ def test_waits_out_the_rate_limit(server):
     server.limited = 2
     api = api_module.LibraryApi("https://x.example", "good", sleep=waits.append)
     assert api.libraries()[0]["name"] == "Research" and waits == [3.0, 3.0]
+
+
+# --- cortex library create (python#3) ---
+
+
+def _run(capsys, *argv):
+    code = main(list(argv))
+    out = capsys.readouterr()
+    return code, out.out.strip(), out.err
+
+
+def test_create_prints_the_id_and_writes_nothing(server, tmp_path, monkeypatch, capsys):
+    assert _login(monkeypatch, "good") == 0
+    capsys.readouterr()
+    before = sorted(p.name for p in tmp_path.iterdir())
+    code, out, _ = _run(capsys, "library", "create", "Research notes")
+    assert code == 0
+    made = server.libraries[-1]
+    assert out == made["id"] and made["name"] == "Research notes" and made["project_id"] is None
+    assert sorted(p.name for p in tmp_path.iterdir()) == before  # nothing on disk
+
+
+def test_create_in_a_hive_mind_by_name_or_id(server, monkeypatch, capsys):
+    _login(monkeypatch, "good")
+    capsys.readouterr()
+    for wanted in ("cr applications", HIVE):
+        assert _run(capsys, "library", "create", "Shared", "--hive-mind", wanted)[0] == 0
+        assert server.libraries[-1]["project_id"] == HIVE
+    code, _, err = _run(capsys, "library", "create", "x", "--hive-mind", "Nope")
+    assert code == 1 and "not in a hive mind named 'Nope' (found: CR Applications)" in err
+    server.orgs.append({"org_id": "d" * 32, "name": "CR applications"})
+    code, _, err = _run(capsys, "library", "create", "x", "--hive-mind", "CR Applications")
+    assert code == 1 and "more than one hive mind" in err
+    assert len(server.libraries) == 3  # the failed ones made nothing
+
+
+def test_create_and_clone_into_a_path_or_a_folder_named_after_it(server, tmp_path, monkeypatch, capsys):
+    _login(monkeypatch, "good")
+    capsys.readouterr()
+    code, out, err = _run(capsys, "library", "create", "Game ideas", "--clone", "work/ideas")
+    assert code == 0 and out == server.libraries[-1]["id"]
+    assert (tmp_path / "work/ideas/.cortex/state.db").is_file() and "Cloned 'Game ideas'" in err
+    # no path: a folder named after it, made safe for the disk
+    assert _run(capsys, "library", "create", "Q1: plans", "--clone")[0] == 0
+    assert (tmp_path / "Q1- plans/.cortex/state.db").is_file()
+
+
+def test_same_name_is_allowed_and_cloning_picks_a_free_folder(server, tmp_path, monkeypatch, capsys):
+    _login(monkeypatch, "good")
+    capsys.readouterr()
+    first = _run(capsys, "library", "create", "Research", "--clone")
+    second = _run(capsys, "library", "create", "Research", "--clone")
+    assert first[0] == second[0] == 0 and first[1] != second[1]
+    assert (tmp_path / "Research/.cortex/state.db").is_file()
+    assert (tmp_path / "Research 2/.cortex/state.db").is_file()
+
+
+def test_create_refuses_a_full_folder_before_making_anything(server, tmp_path, monkeypatch, capsys):
+    _login(monkeypatch, "good")
+    capsys.readouterr()
+    (tmp_path / "full").mkdir()
+    (tmp_path / "full/keep").write_text("mine")
+    code, out, err = _run(capsys, "library", "create", "x", "--clone", "full")
+    assert code == 1 and out == "" and "not an empty folder" in err
+    assert len(server.libraries) == 1
+    code, _, err = _run(capsys, "library", "create", "   ")
+    assert code == 1 and "name must be 1 to 100 characters" in err

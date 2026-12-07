@@ -69,6 +69,13 @@ class LibraryApi:
         except NotFoundError as e:
             raise CortexError(f"{self.base_url} does not have libraries turned on", status=404) from e
 
+    def create_library(self, name: str, project_id: Optional[str] = None) -> dict:
+        """A new library (``{id, name, project_id}``). Names need not be unique."""
+        try:
+            return self._send("POST", "/v1/libraries", json={"name": name, "project_id": project_id}).json()
+        except NotFoundError as e:
+            raise CortexError(f"{self.base_url} does not have libraries turned on", status=404) from e
+
     def orgs(self) -> list:
         """The hive minds the account belongs to: ``[{org_id, name, ...}]``."""
         return self._json("/v1/orgs")["orgs"]
