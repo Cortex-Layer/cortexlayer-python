@@ -69,6 +69,10 @@ class LibraryApi:
         except NotFoundError as e:
             raise CortexError(f"{self.base_url} does not have libraries turned on", status=404) from e
 
+    def orgs(self) -> list:
+        """The hive minds the account belongs to: ``[{org_id, name, ...}]``."""
+        return self._json("/v1/orgs")["orgs"]
+
     def files(self, library_id: str) -> dict:
         return self._json(f"/v1/libraries/{quote(library_id, safe='')}/files")
 

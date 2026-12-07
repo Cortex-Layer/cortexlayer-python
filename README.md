@@ -256,6 +256,10 @@ cortex status ./research              # cursor, pending uploads, conflicts
 cortex sync ./research                # keep it in step (--ensure: in the background, --once: and exit)
 ```
 
+`cortex desktop [folder]` (what the desktop app runs) keeps every library you can reach, private and in
+each hive mind, in one folder (default `~/cortexlayer`), one sub-folder per library, checking for new ones every
+minute. It reads the key only from `CORTEX_API_KEY` and reports on stdout as JSON lines.
+
 For a hive mind's library add `--project <hive mind id>`, or clone by library id. The key is saved in
 `~/.config/cortex/config.json` (`%APPDATA%\\cortex` on Windows); `CORTEX_API_KEY` and
 `CORTEX_BASE_URL` override it. `.cortexignore` uses gitignore syntax. Edits that clash are merged by the server or kept as

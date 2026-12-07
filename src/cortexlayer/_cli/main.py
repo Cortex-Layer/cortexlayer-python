@@ -11,9 +11,9 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
-from ..client import BASE_URL_ENV, DEFAULT_BASE_URL
+from ..client import API_KEY_ENV, BASE_URL_ENV, DEFAULT_BASE_URL
 from ..errors import CortexError
-from . import config, library, sync
+from . import config, desktop, library, sync
 from .api import LibraryApi
 
 
@@ -113,6 +113,15 @@ def _sync(args: argparse.Namespace) -> None:
         lock.release()
 
 
+def _desktop(args: argparse.Namespace) -> None:
+    # Only from the environment: the desktop app passes its credential there.
+    key = os.environ.get(API_KEY_ENV, "").strip()
+    if not key:
+        raise CortexError(f"cortex desktop needs {API_KEY_ENV}")
+    url = config.check_url(args.url or os.environ.get(BASE_URL_ENV) or DEFAULT_BASE_URL)
+    raise SystemExit(desktop.main(Path(args.root).expanduser(), url, key))
+
+
 def _start_in_background(root: Path) -> None:
     log = root / library.STATE_DIR / "sync.log"
     if log.exists() and log.stat().st_size > 1_000_000:
@@ -154,6 +163,12 @@ def parser() -> argparse.ArgumentParser:
     mode.add_argument("--ensure", action="store_true", help="start in the background unless already running")
     mode.add_argument("--once", action="store_true", help="sync now and exit")
     syncing.set_defaults(run=_sync)
+
+    everything = commands.add_parser(
+        "desktop", help="sync every library you can reach into one folder (used by the desktop app)")
+    everything.add_argument("root", nargs="?", default=str(Path.home() / "cortexlayer"))
+    everything.add_argument("--url", help="server address")
+    everything.set_defaults(run=_desktop)
 
     state = commands.add_parser("status", help="what changed in a cloned library")
     state.add_argument("directory", nargs="?", default=".")

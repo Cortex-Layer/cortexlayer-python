@@ -330,8 +330,12 @@ class Lock:
 
 
 def run(root: Path, make_api: Callable[[], LibraryApi], log: Callable[[str], None],
-        stop: Optional[threading.Event] = None) -> None:
-    """Sync until ``stop`` is set: on local edits, server changes and every few minutes."""
+        stop: Optional[threading.Event] = None,
+        on_state: Callable[[str, str], None] = lambda state, detail: None) -> None:
+    """Sync until ``stop`` is set: on local edits, server changes and every few minutes.
+
+    ``on_state(state, detail)`` hears ``syncing``, ``idle``, ``offline`` or ``error``
+    as each round starts and ends (for a status display)."""
     try:
         from watchdog.events import FileSystemEventHandler
         from watchdog.observers import Observer
@@ -362,12 +366,20 @@ def run(root: Path, make_api: Callable[[], LibraryApi], log: Callable[[str], Non
 
         def listen() -> None:
             api = make_api()
+            unreachable = False
             while not stop.is_set():
                 since = syncer.cursor
                 try:
-                    if not api.changes(syncer.library_id, since, 30)["changes"]:
+                    changes = api.changes(syncer.library_id, since, 30)["changes"]
+                    if unreachable:  # back online: a round sends what waited
+                        unreachable = False
+                        wake.set()
+                    if not changes:
                         continue
                 except CortexError as e:
+                    if isinstance(e, ServerUnreachable) and not unreachable:
+                        unreachable = True
+                        on_state("offline", str(e))
                     if e.status != 410:
                         stop.wait(RETRY_SECONDS)
                         continue
@@ -377,17 +389,26 @@ def run(root: Path, make_api: Callable[[], LibraryApi], log: Callable[[str], Non
                     pulled.wait(RETRY_SECONDS)
 
         threading.Thread(target=listen, daemon=True).start()
+        # Setting ``stop`` ends the wait below at once.
+        threading.Thread(target=lambda: (stop.wait(), wake.set()), daemon=True).start()
         log(f"syncing {root}")
         while not stop.is_set():
             wake.clear()
+            on_state("syncing", "")
             try:
                 syncer.round()
                 delay = SCAN_SECONDS
+                on_state("idle", "")
             except (AuthenticationError, NotFoundError):
                 raise  # a revoked key or lost access will not fix itself
+            except ServerUnreachable as e:
+                log(f"will retry: {e}")
+                delay = RETRY_SECONDS
+                on_state("offline", str(e))
             except (CortexError, OSError, sqlite3.Error) as e:
                 log(f"will retry: {e}")
                 delay = RETRY_SECONDS
+                on_state("error", str(e))
             pulled.set()
             wake.wait(delay)
             # Let a burst of writes finish before reading half-written files.
