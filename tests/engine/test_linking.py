@@ -120,3 +120,19 @@ def test_ubiquitous_entity_creates_no_links(tmp_path):
     for a, b in pairs:
         assert storage.get_page(col, a)["links"] == [b]
         assert storage.get_page(col, b)["links"] == [a]
+
+
+def test_score_links_works_on_plain_ids_and_links_both_ways():
+    found = linking.score_links({
+        "a": ["Inception", "Nolan"], "b": ["inception"], "c": ["Apples"], "d": [],
+    })
+    assert [other for other, _ in found["a"]] == ["b"]
+    assert [other for other, _ in found["b"]] == ["a"]
+    assert found["c"] == found["d"] == []
+
+
+def test_score_links_ignores_an_entity_a_page_repeats():
+    # one page naming an entity twice must not link to itself or count double
+    found = linking.score_links({"a": ["Inception", "inception"], "b": ["Inception"]})
+    assert [other for other, _ in found["a"]] == ["b"]
+    assert found["a"][0][1] == 0.5
