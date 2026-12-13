@@ -2,7 +2,7 @@
 
 What the desktop app runs (bundled, so users never install Python). Each library
 the account can reach, private or in a hive mind, gets a folder directly inside
-the root (``~/cortexlayer/research``, ``~/cortexlayer/notes``...) and its own
+the root (``~/cortexlayer/Research``, ``~/cortexlayer/Notes``...) and its own
 :func:`sync.run` thread. The list is checked again every minute, so new libraries
 and hive minds appear without a restart.
 
@@ -37,7 +37,6 @@ from .api import LibraryApi
 
 DISCOVER_SECONDS = 60.0
 SIGNED_OUT_EXIT = 3
-NOTES_FOLDER = "notes"
 
 _UNSAFE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _WINDOWS_NAMES = re.compile(r"^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$", re.IGNORECASE)
@@ -79,14 +78,9 @@ def cloned(root: Path) -> Dict[str, Path]:
 
 def choose_folder(root: Path, item: dict, taken: set) -> Path:
     """A new library's folder: its name, then told apart by owner, then numbered."""
-    if item.get("notes") and not item.get("hive_mind"):
-        candidates = [NOTES_FOLDER]
-    else:
-        base = folder_name(item["name"])
-        owner = folder_name(item["hive_mind"]) if item.get("hive_mind") else "personal"
-        candidates = [base, f"{base} ({owner})"]
-        if item.get("notes"):
-            candidates = [f"{owner} notes"]
+    base = folder_name(item["name"])
+    owner = folder_name(item["hive_mind"]) if item.get("hive_mind") else "personal"
+    candidates = [base, f"{base} ({owner})"]
     base = candidates[-1]
     candidates += [f"{base} {n}" for n in range(2, 1000)]
     for name in candidates:
@@ -214,8 +208,7 @@ class Desktop:
             if entry is None:
                 entry = self.libraries[library_id] = {
                     "id": library_id, "state": "starting", "detail": ""}
-            entry.update(name=item["name"], hive_mind=item.get("hive_mind"), folder=folder,
-                         notes=bool(item.get("notes")))
+            entry.update(name=item["name"], hive_mind=item.get("hive_mind"), folder=folder)
             running = self.threads.get(library_id)
             if running is not None and running.is_alive():
                 return

@@ -15,7 +15,7 @@ MINE, NOTES, HIVE = "a" * 32, "b" * 32, "c" * 32
 
 
 class Account:
-    """A personal library, a personal notes library and a hive mind's library
+    """A personal library, a personal library called Notes and a hive mind's library
     with the same name as the personal one; each its own test_sync.Server."""
 
     def __init__(self):
@@ -39,7 +39,7 @@ class Account:
                 listed = [{"id": HIVE, "name": "Research", "project_id": "o1"}]
             else:
                 listed = [{"id": MINE, "name": "Research", "project_id": None},
-                          {"id": NOTES, "name": "Notes", "project_id": None, "notes": True}]
+                          {"id": NOTES, "name": "Notes", "project_id": None}]
             return httpx.Response(200, json={"libraries": listed})
         parts = path.strip("/").split("/")
         if parts[1] == "libraries":
@@ -79,8 +79,9 @@ def test_folder_names_are_safe_and_distinct(tmp_path):
     taken = {"research"}
     item = {"name": "Research", "hive_mind": "CR"}
     assert desktop.choose_folder(tmp_path, item, taken).name == "Research (CR)"
-    assert desktop.choose_folder(tmp_path, {"name": "x", "notes": True}, set()).name == "notes"
-    assert desktop.choose_folder(tmp_path, {"name": "x", "notes": True, "hive_mind": "CR"}, set()).name == "CR notes"
+    # a library once called a Notes library is named like any other (cortexlayer-python#6)
+    assert desktop.choose_folder(tmp_path, {"name": "Notes"}, set()).name == "Notes"
+    assert desktop.choose_folder(tmp_path, {"name": "Notes", "hive_mind": "CR"}, {"notes"}).name == "Notes (CR)"
 
 
 def test_every_library_syncs_into_its_own_folder(account, tmp_path):
@@ -89,12 +90,12 @@ def test_every_library_syncs_into_its_own_folder(account, tmp_path):
     try:
         wait_for(lambda: (root / "Research (CR)" / "shared" / "Idea.md").exists())
         assert (root / "Research" / "Plan.md").read_bytes() == b"mine\n"
-        assert (root / "notes" / "Groceries.md").read_bytes() == b"# Groceries\n"
+        assert (root / "Notes" / "Groceries.md").read_bytes() == b"# Groceries\n"
         wait_for(lambda: events[-1]["type"] == "status" and events[-1]["state"] == "idle")
         assert {e["folder"] for e in events[-1]["libraries"]} == {
-            str(root / "Research"), str(root / "notes"), str(root / "Research (CR)")}
+            str(root / "Research"), str(root / "Notes"), str(root / "Research (CR)")}
 
-        (root / "notes" / "Todo.md").write_bytes(b"# Todo\n")
+        (root / "Notes" / "Todo.md").write_bytes(b"# Todo\n")
         wait_for(lambda: account.servers[NOTES].live("Todo.md"))
         with account.servers[HIVE].lock:
             account.servers[HIVE].add("shared/New.md", b"new\n")
@@ -110,9 +111,9 @@ def test_a_revoked_credential_stops_and_keeps_the_files(account, tmp_path):
     root = tmp_path / "cortexlayer"
     app, thread, events, result = start(account, root)
     try:
-        wait_for(lambda: (root / "notes" / "Groceries.md").exists())
+        wait_for(lambda: (root / "Notes" / "Groceries.md").exists())
         wait_for(lambda: events[-1].get("state") == "idle")
-        (root / "notes" / "Groceries.md").write_bytes(b"# Groceries\nmilk\n")
+        (root / "Notes" / "Groceries.md").write_bytes(b"# Groceries\nmilk\n")
         account.token = "revoked"
         thread.join(15)
     finally:
@@ -120,7 +121,7 @@ def test_a_revoked_credential_stops_and_keeps_the_files(account, tmp_path):
         thread.join(15)
     assert result["code"] == desktop.SIGNED_OUT_EXIT
     assert events[-1]["state"] == "signed_out"
-    assert (root / "notes" / "Groceries.md").read_bytes() == b"# Groceries\nmilk\n"
+    assert (root / "Notes" / "Groceries.md").read_bytes() == b"# Groceries\nmilk\n"
 
 
 def test_offline_start_still_syncs_what_is_here(account, tmp_path):
@@ -144,3 +145,25 @@ def test_offline_start_still_syncs_what_is_here(account, tmp_path):
         app.finish()
         runner.join(15)
     assert not runner.is_alive()
+
+
+def test_a_notes_library_synced_into_an_old_notes_folder_stays_there(account, tmp_path):
+    root = tmp_path / "cortexlayer"
+    app, thread, events, result = start(account, root)
+    try:
+        wait_for(lambda: (root / "Notes" / "Groceries.md").exists())
+        wait_for(lambda: events[-1].get("state") == "idle")
+    finally:
+        app.finish()
+        thread.join(15)
+    (root / "Notes").rename(root / "notes")  # where older versions put it
+    app, thread, events, result = start(account, root)
+    try:
+        wait_for(lambda: events and events[-1].get("type") == "status" and events[-1].get("state") == "idle")
+        (root / "notes" / "Todo.md").write_bytes(b"# Todo\n")
+        wait_for(lambda: account.servers[NOTES].live("Todo.md"))
+        assert not (root / "Notes").exists()
+        assert str(root / "notes") in {e["folder"] for e in events[-1]["libraries"]}
+    finally:
+        app.finish()
+        thread.join(15)
