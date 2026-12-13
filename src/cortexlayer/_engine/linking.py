@@ -18,6 +18,59 @@ def _normalize(entity: str) -> str:
     return entity.strip().lower()
 
 
+def score_links(
+    entities: dict[str, list[str]],
+    common_entity_fraction: float = 0.3,
+    common_entity_min_pages: int = 5,
+    min_link_weight: float = 0.3,
+    max_links_per_page: int = 12,
+) -> dict[str, list[tuple[str, float]]]:
+    """The scoring behind :func:`run_linking_pass`, on plain data: ``entities`` maps an
+    item id (a memory page, a library file) to the entities it mentions. Returns, for
+    every id, its kept neighbours ``[(other_id, score)]``, best first. Links are
+    mutual: if ``b`` is in ``a``'s list, ``a`` is in ``b``'s. Nothing here knows where
+    the items live, so the backend uses it for library files too (one library at a
+    time: callers never mix libraries). See ``run_linking_pass`` for the rules."""
+    ids = list(entities)
+    # Inverted index: normalized entity -> ids containing it.
+    index: dict[str, list[str]] = {}
+    for item_id in ids:
+        for entity in dict.fromkeys(_normalize(e) for e in entities[item_id]):
+            index.setdefault(entity, []).append(item_id)
+
+    threshold = max(common_entity_min_pages, common_entity_fraction * len(ids))
+    linkable = {entity: found for entity, found in index.items() if len(found) <= threshold}
+
+    # Pairwise score: sum of 1/df(entity) over entities the two share.
+    scores: dict[tuple[str, str], float] = {}
+    for found in linkable.values():
+        weight = 1.0 / len(found)
+        for i, a in enumerate(found):
+            for b in found[i + 1 :]:
+                key = (a, b) if a < b else (b, a)
+                scores[key] = scores.get(key, 0.0) + weight
+
+    # Candidates per item: neighbors whose combined score clears the bar.
+    candidates: dict[str, list[tuple[str, float]]] = {item_id: [] for item_id in ids}
+    for (a, b), score in scores.items():
+        if score < min_link_weight:
+            continue
+        candidates[a].append((b, score))
+        candidates[b].append((a, score))
+
+    # Each item's own top-K, by score.
+    top: dict[str, set[str]] = {}
+    for item_id, neighbors in candidates.items():
+        neighbors.sort(key=lambda pair: pair[1], reverse=True)
+        top[item_id] = {other for other, _ in neighbors[:max_links_per_page]}
+
+    return {
+        item_id: [(other, score) for other, score in candidates[item_id]
+                  if other in top[item_id] and item_id in top.get(other, ())]
+        for item_id in ids
+    }
+
+
 def run_linking_pass(
     collection: Collection,
     common_entity_fraction: float = 0.3,
@@ -66,47 +119,17 @@ def run_linking_pass(
         pages.extend(batch)
         offset += len(batch)
 
-    # Inverted index: normalized entity -> page IDs containing it.
-    index: dict[str, list[str]] = {}
-    for page in pages:
-        for entity in page["entities"]:
-            index.setdefault(_normalize(entity), []).append(page["id"])
-
-    threshold = max(common_entity_min_pages, common_entity_fraction * len(pages))
-    linkable = {entity: ids for entity, ids in index.items() if len(ids) <= threshold}
-
-    # Pairwise score: sum of 1/df(entity) over entities the two pages share.
-    scores: dict[tuple[str, str], float] = {}
-    for ids in linkable.values():
-        weight = 1.0 / len(ids)
-        for i, a in enumerate(ids):
-            for b in ids[i + 1 :]:
-                key = (a, b) if a < b else (b, a)
-                scores[key] = scores.get(key, 0.0) + weight
-
-    # Candidates per page: neighbors whose combined score clears the bar.
-    candidates: dict[str, list[tuple[str, float]]] = {page["id"]: [] for page in pages}
-    for (a, b), score in scores.items():
-        if score < min_link_weight:
-            continue
-        candidates[a].append((b, score))
-        candidates[b].append((a, score))
-
-    # Each page's own top-K, by score.
-    top_ids: dict[str, set[str]] = {}
-    for page_id, neighbors in candidates.items():
-        neighbors.sort(key=lambda pair: pair[1], reverse=True)
-        top_ids[page_id] = {other for other, _ in neighbors[:max_links_per_page]}
-
+    neighbors_of = score_links(
+        {page["id"]: page["entities"] for page in pages},
+        common_entity_fraction=common_entity_fraction,
+        common_entity_min_pages=common_entity_min_pages,
+        min_link_weight=min_link_weight,
+        max_links_per_page=max_links_per_page,
+    )
     links_written = 0
     for page in pages:
         page_id = page["id"]
-        kept = {
-            other
-            for other, _ in candidates[page_id]
-            if other in top_ids[page_id] and page_id in top_ids.get(other, ())
-        }
-        neighbors = sorted(kept)
+        neighbors = sorted(other for other, _ in neighbors_of[page_id])
         if neighbors != sorted(page["links"]):
             storage.update_links(collection, page_id, neighbors)
             links_written += 1
