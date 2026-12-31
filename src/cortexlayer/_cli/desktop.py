@@ -17,6 +17,9 @@ stdout as one JSON object per line::
 ``signed_out``. The process ends when stdin closes or reads ``quit``, and with
 exit code 3 when the server refuses the credential. Nothing in the folder is ever
 deleted because access ended: that library simply stops syncing.
+
+With ``--local-owner <user id>``, libraries that account kept only on this computer (see
+:mod:`local`) are uploaded first and then sync like the rest.
 """
 
 from __future__ import annotations
@@ -32,7 +35,7 @@ from typing import Callable, Dict, List, Optional
 
 from ..errors import AuthenticationError, CortexError, NotFoundError
 from ..errors import ConnectionError as ServerUnreachable
-from . import library, sync
+from . import library, local, sync
 from .api import LibraryApi
 
 DISCOVER_SECONDS = 60.0
@@ -91,8 +94,9 @@ def choose_folder(root: Path, item: dict, taken: set) -> Path:
 
 class Desktop:
     def __init__(self, root: Path, make_api: Callable[[], LibraryApi],
-                 emit: Callable[[dict], None]) -> None:
+                 emit: Callable[[dict], None], local_owner: Optional[str] = None) -> None:
         self.root, self.make_api, self.emit = root, make_api, emit
+        self.local_owner = local_owner
         self.stop = threading.Event()
         self.signed_out = threading.Event()
         self.lock = threading.Lock()
@@ -149,9 +153,26 @@ class Desktop:
             found += [dict(item, hive_mind=org["name"]) for item in listed]
         return found
 
+    def publish_local(self, api: LibraryApi) -> None:
+        """Upload the libraries kept only on this computer. One that fails is tried again at
+        the next discovery; until then it stays as it is."""
+        if not self.local_owner:
+            return
+        for folder, about in local.local_libraries(self.root, self.local_owner):
+            if self.stop.is_set():
+                return
+            try:
+                made = local.publish(api, folder, about, set(cloned(self.root)))
+                self.log(f"uploading {folder} as {made['name']}")
+            except (AuthenticationError, ServerUnreachable):
+                raise
+            except (CortexError, OSError) as e:
+                self.log(f"cannot upload {folder}: {e}")
+
     def discover(self) -> None:
         api = self.make_api()
         try:
+            self.publish_local(api)
             wanted = self.reachable_libraries(api)
             self.reachable = True
         except AuthenticationError:
@@ -282,10 +303,10 @@ def _write_line(lock: threading.Lock, message: dict) -> None:
             pass  # the app went away; stdin closing ends us
 
 
-def main(root: Path, url: str, key: str) -> int:
+def main(root: Path, url: str, key: str, local_owner: Optional[str] = None) -> int:
     out = threading.Lock()
     desktop = Desktop(root, lambda: LibraryApi(url, key, notify=desktop.log),
-                      lambda message: _write_line(out, message))
+                      lambda message: _write_line(out, message), local_owner)
 
     def control() -> None:
         for line in sys.stdin:
