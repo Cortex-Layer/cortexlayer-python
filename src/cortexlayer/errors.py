@@ -44,7 +44,7 @@ class PermissionDeniedError(CortexError):
 
 
 class NotFoundError(CortexError):
-    """404: no such page (unknown ids and other users' ids look identical)."""
+    """404: no such page, library or file (unknown ids and other users' ids look identical)."""
 
 
 class ConflictError(CortexError):
@@ -53,6 +53,16 @@ class ConflictError(CortexError):
     def __init__(self, message: str, *, status: Optional[int] = 409) -> None:
         super().__init__(message, status=status)
         self.code = message
+
+
+class PlanLimitError(CortexError):
+    """402 or 413: the account's plan does not allow this. ``code`` is ``plan_required``
+    or ``storage_full``; the message says what to do."""
+
+    def __init__(self, message: str, *, status: Optional[int] = 402,
+                 code: str = "plan_required") -> None:
+        super().__init__(message, status=status)
+        self.code = code
 
 
 class RateLimitError(CortexError):

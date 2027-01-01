@@ -163,7 +163,8 @@ def test_a_notes_library_synced_into_an_old_notes_folder_stays_there(account, tm
         (root / "notes" / "Todo.md").write_bytes(b"# Todo\n")
         wait_for(lambda: account.servers[NOTES].live("Todo.md"))
         assert not (root / "Notes").exists()
-        assert str(root / "notes") in {e["folder"] for e in events[-1]["libraries"]}
+        status = [e for e in events if e.get("type") == "status"][-1]  # the newest event may be another type
+        assert str(root / "notes") in {e["folder"] for e in status["libraries"]}
     finally:
         app.finish()
         thread.join(15)
