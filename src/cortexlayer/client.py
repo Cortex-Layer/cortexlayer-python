@@ -11,11 +11,12 @@ import asyncio
 import datetime as _dt
 import os
 import time
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 from urllib.parse import quote
 
 import httpx
 
+from ._op import Op as _Op
 from ._validate import need_int, need_str
 from ._version import __version__
 from .errors import (
@@ -27,10 +28,13 @@ from .errors import (
     InvalidRequestError,
     NotFoundError,
     PermissionDeniedError,
+    PlanLimitError,
     RateLimitError,
     ServerError,
     WritesNotSupportedError,
 )
+from .libraries import AsyncLibraries, Libraries, hive_minds_op
+from .library_types import HiveMind
 from .types import (
     Account,
     AddResult,
@@ -51,33 +55,6 @@ USAGE_GROUPS = ("day", "key", "operation")
 _RETRY_STATUS = (502, 503, 504)
 
 DateLike = Union[str, _dt.date, _dt.datetime]
-
-
-class _Op:
-    """One prepared request: what to send and how to read the answer."""
-
-    __slots__ = ("method", "path", "params", "json", "parse", "retryable", "write")
-
-    def __init__(
-        self,
-        method: str,
-        path: str,
-        parse: Callable[[Any], Any],
-        *,
-        params: Optional[Dict[str, Any]] = None,
-        json: Optional[Dict[str, Any]] = None,
-        retryable: bool = False,
-        write: bool = False,
-    ) -> None:
-        self.method = method
-        self.path = path
-        self.parse = parse
-        self.params = params
-        self.json = json
-        # Only safe, side-effect-free calls are retried on transport errors and
-        # 502/503/504: a retried write could apply twice.
-        self.retryable = retryable
-        self.write = write
 
 
 _need_str = need_str
@@ -181,6 +158,14 @@ class _Base:
             return body["error"], True
         return (str(body)[:200], False)
 
+    @staticmethod
+    def _error_code(resp: httpx.Response) -> Optional[str]:
+        try:
+            body = resp.json()
+        except ValueError:
+            return None
+        return body.get("code") if isinstance(body, dict) else None
+
     def _error_for(self, op: _Op, resp: httpx.Response) -> CortexError:
         status = resp.status_code
         msg, from_json = self._error_message(resp)
@@ -191,6 +176,11 @@ class _Base:
                 "older than server task 0073 — update/redeploy the server.",
                 status=status,
             )
+        code = self._error_code(resp)
+        if code in ("plan_required", "storage_full"):
+            return PlanLimitError(msg, status=status, code=code)
+        if op.library and status == 404 and not from_json:
+            return NotFoundError(f"{self._base_url} does not have libraries turned on", status=404)
         if status in (400, 422):
             return InvalidRequestError(msg, status=status)
         if status == 401:
@@ -327,6 +317,7 @@ class CortexClient(_Base):
         )
         self._owns_http = http_client is None
         self._http = http_client or httpx.Client(timeout=timeout)
+        self.libraries = Libraries(self._call)
 
     def close(self) -> None:
         if self._owns_http:
@@ -410,6 +401,10 @@ class CortexClient(_Base):
         """The account this key belongs to (a cheap way to validate a key)."""
         return self._call(self._op_me())
 
+    def hive_minds(self) -> List[HiveMind]:
+        """The hive minds (shared spaces) your account belongs to."""
+        return self._call(hive_minds_op())
+
     def usage(
         self,
         *,
@@ -450,6 +445,7 @@ class AsyncCortexClient(_Base):
         )
         self._owns_http = http_client is None
         self._http = http_client or httpx.AsyncClient(timeout=timeout)
+        self.libraries = AsyncLibraries(self._call)
 
     async def aclose(self) -> None:
         if self._owns_http:
@@ -510,6 +506,9 @@ class AsyncCortexClient(_Base):
 
     async def me(self) -> Account:
         return await self._call(self._op_me())
+
+    async def hive_minds(self) -> List[HiveMind]:
+        return await self._call(hive_minds_op())
 
     async def usage(
         self,

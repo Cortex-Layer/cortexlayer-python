@@ -19,12 +19,21 @@ from .errors import (
     InvalidRequestError,
     NotFoundError,
     PermissionDeniedError,
+    PlanLimitError,
     RateLimitError,
     ServerError,
     WritesNotSupportedError,
     LocalDependencyError,
     MissingModelError,
     LLMError,
+)
+from .library_types import (
+    FileContent,
+    HiveMind,
+    Library,
+    LibraryFile,
+    LibraryHit,
+    WriteResult,
 )
 from .types import (
     Account,
@@ -43,9 +52,10 @@ __all__ = [
     "CortexClient", "AsyncCortexClient",
     "SearchResult", "Page", "PageList", "AddResult", "Account",
     "Usage", "UsageBucket", "Graph",
+    "Library", "LibraryFile", "FileContent", "LibraryHit", "WriteResult", "HiveMind",
     "CortexError", "CortexConfigError", "InvalidRequestError",
     "AuthenticationError", "PermissionDeniedError", "NotFoundError",
-    "ConflictError", "RateLimitError", "ServerError", "ConnectionError",
+    "ConflictError", "PlanLimitError", "RateLimitError", "ServerError", "ConnectionError",
     "WritesNotSupportedError", "LocalDependencyError", "MissingModelError", "LLMError",
     "Memory", "Answer",
 ]

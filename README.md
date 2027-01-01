@@ -124,6 +124,36 @@ async with AsyncCortexClient(api_key="...") as client:
 
 Same methods, awaited.
 
+### Libraries
+
+A library is a folder of files kept on the server, yours alone or shared with a hive mind. Read, search
+and edit them through `client.libraries`:
+
+```python
+notes = client.libraries.list()[0]                  # personal; project_id=... for a hive mind's
+made = client.libraries.create(
+    notes.id, "work/plan.md", "# Plan\n\n## Budget\n\nNot set.\n",
+    summary="The plan for the spring launch.")      # optional, markdown only: search shows it
+
+for hit in client.libraries.search("launch budget", limit=5):
+    print(hit.path, hit.start_line, hit.snippet)
+
+# Change one section. You don't resend the rest of the file.
+client.libraries.edit_section(made.file.id, "Budget", "5,000 euros.")
+
+# Or replace the whole text, saying which version you read.
+file = client.libraries.read(made.file.id)
+done = client.libraries.edit(file.id, file.content + "\nDone.\n", base_version=file.version)
+if done.merged:
+    print("someone else edited it too; both changes were kept")
+elif done.conflict:
+    print("you changed the same lines; your text is in", done.conflict.path)
+```
+
+`client.hive_minds()` lists the shared spaces you belong to; pass an `id` from it as `project_id`.
+`find(library_id, path)` looks a file up by path. Images and PDFs are listed and found, but this client
+neither downloads nor uploads them. `AsyncCortexClient` has the same methods, awaited.
+
 ## Embedded engine: `Memory`
 
 Prefer running fully on your own machine instead, with no server and no account? `Memory` is the
@@ -237,6 +267,12 @@ Plain frozen dataclasses (no pydantic). Unknown fields from a newer server are i
 | `me()` | `Account` — `user_id, account_name` |
 | `usage(group_by="day", since=None, until=None)` | `Usage` — your own API usage, by `day` / `key` / `operation` |
 | `graph(limit=None)`, `neighbors(id, depth=1)` | `Graph` — `nodes, edges, truncated, stale` |
+| `hive_minds()` | `list[HiveMind]` — `id, name, role` |
+| `libraries.list(project_id=None)` | `list[Library]` — `id, name, project_id` |
+| `libraries.files(library_id)`, `libraries.find(library_id, path)` | `list[LibraryFile]`, `LibraryFile` — `id, library_id, path, version, kind, size, sha256, updated` |
+| `libraries.search(query, library_id=, path_prefix=, project_id=, limit=10, expand_links=True)` | `list[LibraryHit]` — `file_id, path, heading, snippet, start_line, end_line, score, summary, via, …` |
+| `libraries.read(file_id, version=None)` | `FileContent` — a `LibraryFile` with `content` |
+| `libraries.create(library_id, path, content, summary=)`, `.edit(file_id, content, base_version=, summary=)`, `.edit_section(file_id, heading, body, base_version=, summary=)` | `WriteResult` — `file, merged, conflict` |
 
 `via` is `"direct"` for a vector hit and `"link"` for a page pulled in by link-expansion
 (`linked_from` is the page that led to it). `score` semantics depend on the backend: on `raw` it is a
@@ -273,9 +309,10 @@ Every failure is a `CortexError`:
 |---|---|
 | `InvalidRequestError` (also a `ValueError`) | bad arguments (caught before any request) or a server 400 |
 | `AuthenticationError` | 401 — key missing, wrong or revoked |
-| `PermissionDeniedError` | 403 — `.code` is the server's reason (`session_required`, …) |
-| `NotFoundError` | 404 — unknown page (another user's page looks the same) |
-| `ConflictError` | 409 |
+| `PermissionDeniedError` | 403 — e.g. a folder this key may not use; `.code` is the server's reason |
+| `NotFoundError` | 404 — unknown page, library or file (another user's looks the same) |
+| `ConflictError` | 409 — e.g. the file changed since the `base_version` you gave `edit_section` |
+| `PlanLimitError` | 402 or 413 — your plan does not allow it; `.code` is `plan_required` or `storage_full` |
 | `RateLimitError` | 429 — `.retry_after` seconds if sent |
 | `ServerError` | 5xx or an unreadable reply |
 | `ConnectionError` | no response (DNS, refused, timeout) |
