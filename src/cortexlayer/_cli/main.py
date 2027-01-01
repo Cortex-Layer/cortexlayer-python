@@ -165,7 +165,7 @@ def _desktop(args: argparse.Namespace) -> None:
     if not key:
         raise CortexError(f"cortex desktop needs {API_KEY_ENV}")
     url = config.check_url(args.url or os.environ.get(BASE_URL_ENV) or DEFAULT_BASE_URL)
-    raise SystemExit(desktop.main(Path(args.root).expanduser(), url, key))
+    raise SystemExit(desktop.main(Path(args.root).expanduser(), url, key, args.local_owner))
 
 
 def _start_in_background(root: Path) -> None:
@@ -222,6 +222,8 @@ def parser() -> argparse.ArgumentParser:
         "desktop", help="sync every library you can reach into one folder (used by the desktop app)")
     everything.add_argument("root", nargs="?", default=str(Path.home() / "cortexlayer"))
     everything.add_argument("--url", help="server address")
+    everything.add_argument("--local-owner", metavar="USER_ID",
+                            help="also upload the libraries this account kept only on this computer")
     everything.set_defaults(run=_desktop)
 
     state = commands.add_parser("status", help="what changed in a cloned library")
